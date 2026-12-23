@@ -7,6 +7,14 @@ ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 
 
 class HostPlaybookLayoutTests(unittest.TestCase):
+    def test_grub_default_with_embedded_quotes_uses_yaml_block_scalar(self):
+        content = (ANSIBLE / "grub_parameter.yml").read_text()
+        self.assertIn(
+            "    grub_arguments: >-\n"
+            "      {{ (grub_lines | first | default('GRUB_CMDLINE_LINUX_DEFAULT=\"\"'))[28:-1] }}",
+            content,
+        )
+
     def test_hardening_installs_and_keeps_fail2ban_running(self):
         harden = (ANSIBLE / "harden_host.yml").read_text()
         tasks = re.split(r"(?m)^    - name: ", harden)

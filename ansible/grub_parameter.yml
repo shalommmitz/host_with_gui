@@ -19,7 +19,8 @@
 
 - name: Extract current arguments and parameter pattern
   ansible.builtin.set_fact:
-    grub_arguments: "{{ (grub_lines | first | default('GRUB_CMDLINE_LINUX_DEFAULT=""'))[28:-1] }}"
+    grub_arguments: >-
+      {{ (grub_lines | first | default('GRUB_CMDLINE_LINUX_DEFAULT=""'))[28:-1] }}
     grub_parameter_pattern: >-
       (?<!\S){{ grub_parameter.split('=')[0] | regex_escape }}(?:=[^ \t]*)?(?!\S)
 
