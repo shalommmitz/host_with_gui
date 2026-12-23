@@ -1,0 +1,6 @@
+# Copy this file to email_params.yaml and replace every placeholder.
+smtp_server: smtp.example.com
+smtp_port: 25
+sender_mail: alerts@example.com
+recipients_list:
+  - administrator@example.com

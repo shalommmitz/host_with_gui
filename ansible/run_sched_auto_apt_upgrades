@@ -1,6 +1,65 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+# 1. Resolve repository paths independently of the caller's working directory.
+script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repository_root="$(cd -- "${script_directory}/.." && pwd)"
+
+# 2. Require one explicit, validated reboot policy selection.
+printf '%s\n' \
+  'Select the reboot policy:' \
+  '  1) Daily reboot at the configured time (default)' \
+  '  2) Reboot at the configured time only when required' \
+  '  3) Never reboot automatically; email daily when required (maximum 7)'
+
+while true; do
+  if ! read -r -p 'Choice [1]: ' policy_choice; then
+    printf '%s\n' 'Unable to read a reboot policy.' >&2
+    exit 2
+  fi
+
+  case "${policy_choice:-1}" in
+    1)
+      reboot_policy='daily'
+      break
+      ;;
+    2)
+      reboot_policy='when_required'
+      break
+      ;;
+    3)
+      reboot_policy='email_when_required'
+      break
+      ;;
+    *)
+      printf '%s\n' 'Enter 1, 2, or 3.' >&2
+      ;;
+  esac
+done
+
+# 3. Abort before package changes when the email policy lacks source files.
+if [[ "${reboot_policy}" == 'email_when_required' ]]; then
+  if [[ ! -f "${repository_root}/email_params.yaml" ]]; then
+    printf 'Missing required file: %s\n' \
+      "${repository_root}/email_params.yaml" >&2
+    exit 1
+  fi
+  if [[ ! -f "${repository_root}/send_email.py" ]]; then
+    printf 'Missing required file: %s\n' \
+      "${repository_root}/send_email.py" >&2
+    exit 1
+  fi
+fi
+
+# 4. Install Ansible and pass the selected policy to the playbook.
 sudo apt update
 sudo apt install software-properties-common
 sudo add-apt-repository --yes --update ppa:ansible/ansible
 sudo apt install -qq -y ansible
-#ansible-playbook -i hosts --ask-become-pass sched_auto_apt_upgrades.yml | tee sched_auto_apt_upgrades.log
-ansible-playbook -i hosts sched_auto_apt_upgrades.yml | tee sched_auto_apt_upgrades.log
+
+ansible-playbook \
+  -i "${script_directory}/hosts" \
+  --extra-vars "reboot_policy=${reboot_policy}" \
+  "${script_directory}/sched_auto_apt_upgrades.yml" \
+  | tee "${script_directory}/sched_auto_apt_upgrades.log"

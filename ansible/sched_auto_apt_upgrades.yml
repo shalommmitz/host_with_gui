@@ -1,5 +1,5 @@
 ---
-- name: Enable unattended updates (security + non-security) and schedule a daily 03:00 reboot
+- name: Enable unattended updates and configure the post-update reboot policy
   hosts: all
   connection: local
   become: true
@@ -11,11 +11,111 @@
       private: yes
 
   vars:
-    # Daily reboot time (24h)
+    # 1. Reboot-policy defaults and source/install locations.
     reboot_time: "03:00:00"
-    reboot_only_if_required: false
+    reboot_policy: daily
+    valid_reboot_policies:
+      - daily
+      - when_required
+      - email_when_required
+    email_max_notifications: 7
+    email_config_source: "{{ playbook_dir }}/../email_params.yaml"
+    email_script_source: "{{ playbook_dir }}/../send_email.py"
+    email_install_directory: /usr/local/lib/auto-apt-upgrades
+    email_config_directory: /etc/auto-apt-upgrades
+    email_config_install_path: /etc/auto-apt-upgrades/email_params.yaml
+    email_script_install_path: /usr/local/lib/auto-apt-upgrades/send_email.py
+    email_state_file: /run/auto-apt-upgrades/reboot-email-count
 
   pre_tasks:
+    - name: Validate reboot policy
+      ansible.builtin.assert:
+        that:
+          - reboot_policy in valid_reboot_policies
+          - email_max_notifications is integer
+          - email_max_notifications == 7
+        fail_msg: >-
+          reboot_policy must be daily, when_required, or
+          email_when_required, and email_max_notifications must remain 7.
+
+    - name: Check source email configuration
+      ansible.builtin.stat:
+        path: "{{ email_config_source }}"
+      register: source_email_config_file
+      become: false
+      when: reboot_policy == "email_when_required"
+
+    - name: Require source email configuration for email policy
+      ansible.builtin.assert:
+        that:
+          - source_email_config_file.stat.isreg | default(false)
+        fail_msg: >-
+          Create {{ email_config_source }} from email_params.yaml_example
+          before selecting email_when_required.
+      become: false
+      when: reboot_policy == "email_when_required"
+
+    - name: Check source email sender
+      ansible.builtin.stat:
+        path: "{{ email_script_source }}"
+      register: source_email_script_file
+      become: false
+      when: reboot_policy == "email_when_required"
+
+    - name: Require source email sender for email policy
+      ansible.builtin.assert:
+        that:
+          - source_email_script_file.stat.isreg | default(false)
+        fail_msg: "Missing required source file: {{ email_script_source }}"
+      become: false
+      when: reboot_policy == "email_when_required"
+
+    - name: Read source email configuration
+      ansible.builtin.slurp:
+        src: "{{ email_config_source }}"
+      register: source_email_config_content
+      become: false
+      no_log: true
+      when: reboot_policy == "email_when_required"
+
+    - name: Parse source email configuration
+      ansible.builtin.set_fact:
+        source_email_config: >-
+          {{ source_email_config_content.content | b64decode | from_yaml }}
+      no_log: true
+      when: reboot_policy == "email_when_required"
+
+    - name: Validate email configuration structure
+      ansible.builtin.assert:
+        that:
+          - source_email_config is mapping
+        fail_msg: "email_params.yaml must contain a YAML mapping."
+      no_log: true
+      when: reboot_policy == "email_when_required"
+
+    - name: Validate required email configuration fields
+      ansible.builtin.assert:
+        that:
+          - source_email_config.get('smtp_server', '') is string
+          - source_email_config.get('smtp_server', '') | length > 0
+          - source_email_config.get('sender_mail', '') is string
+          - source_email_config.get('sender_mail', '') | length > 0
+          - source_email_config.get('recipients_list', []) is sequence
+          - source_email_config.get('recipients_list', []) is not string
+          - source_email_config.get('recipients_list', []) | length > 0
+          - >-
+            (source_email_config.get('recipients_list', []) |
+            select('string') | list | length) ==
+            (source_email_config.get('recipients_list', []) | length)
+          - source_email_config.get('smtp_port', 25) is integer
+          - source_email_config.get('smtp_port', 25) >= 1
+          - source_email_config.get('smtp_port', 25) <= 65535
+        fail_msg: >-
+          email_params.yaml must define smtp_server, sender_mail, and a
+          non-empty recipients_list; optional smtp_port must be 1-65535.
+      no_log: true
+      when: reboot_policy == "email_when_required"
+
     - name: Ensure we are on Ubuntu 20.04 to 24.04
       ansible.builtin.assert:
         that:
@@ -69,7 +169,7 @@
               "${distro_id}:${distro_codename}-updates";
           };
 
-          // Keep reboots under *your* 03:00 timer (don’t let unattended-upgrades reboot whenever it wants).
+          // Reboot behavior is managed by apt-reboot-policy.timer.
           Unattended-Upgrade::Automatic-Reboot "false";
 
           // Sensible hygiene:
@@ -87,59 +187,136 @@
         - apt-daily.timer
         - apt-daily-upgrade.timer
 
-    # Daily reboot via systemd timer (03:00)
-    - name: Install daily reboot service unit
+    # 2. Install email-policy assets only when that policy is selected.
+    - name: Ensure email sender installation directory exists
+      ansible.builtin.file:
+        path: "{{ email_install_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: reboot_policy == "email_when_required"
+
+    - name: Ensure email configuration directory exists
+      ansible.builtin.file:
+        path: "{{ email_config_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+      when: reboot_policy == "email_when_required"
+
+    - name: Install reboot email sender
       ansible.builtin.copy:
-        dest: /etc/systemd/system/daily-reboot.service
+        src: "{{ email_script_source }}"
+        dest: "{{ email_script_install_path }}"
+        owner: root
+        group: root
+        mode: "0755"
+      when: reboot_policy == "email_when_required"
+
+    - name: Install reboot email configuration
+      ansible.builtin.copy:
+        dest: "{{ email_config_install_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          {{ source_email_config | to_nice_json }}
+      no_log: true
+      when: reboot_policy == "email_when_required"
+
+    - name: Remove inactive email-policy files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ email_script_install_path }}"
+        - "{{ email_config_install_path }}"
+        - "{{ email_state_file }}"
+      when: reboot_policy != "email_when_required"
+
+    # 3. Remove units created by earlier playbook versions.
+    - name: Disable legacy daily reboot timer
+      ansible.builtin.systemd:
+        name: daily-reboot.timer
+        enabled: false
+        state: stopped
+      failed_when: false
+
+    - name: Remove legacy daily reboot units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/daily-reboot.service
+        - /etc/systemd/system/daily-reboot.timer
+      notify: Systemd daemon-reload
+
+    # 4. Evaluate the selected policy once per day at reboot_time.
+    - name: Install reboot policy service unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/apt-reboot-policy.service
         owner: root
         group: root
         mode: "0644"
         content: |
           [Unit]
-          Description=Daily scheduled reboot
+          Description=Apply the configured APT reboot policy
           Wants=network-online.target
           After=network-online.target
-          {% if reboot_only_if_required %}
+          {% if reboot_policy in ['when_required', 'email_when_required'] %}
           ConditionPathExists=/var/run/reboot-required
           {% endif %}
 
           [Service]
           Type=oneshot
+          UMask=0077
+          {% if reboot_policy == 'daily' %}
           ExecStart=/usr/sbin/shutdown -r now "Daily scheduled reboot"
+          {% elif reboot_policy == 'when_required' %}
+          ExecStart=/usr/sbin/shutdown -r now "Package updates require a reboot"
+          {% else %}
+          ExecStart=/usr/bin/python3 {{ email_script_install_path }} \
+            --config {{ email_config_install_path }} \
+            --state-file {{ email_state_file }} \
+            --max-notifications {{ email_max_notifications }}
+          {% endif %}
       notify: Systemd daemon-reload
 
-    - name: Install daily reboot timer unit (03:00)
+    - name: Install reboot policy timer unit
       ansible.builtin.copy:
-        dest: /etc/systemd/system/daily-reboot.timer
+        dest: /etc/systemd/system/apt-reboot-policy.timer
         owner: root
         group: root
         mode: "0644"
         content: |
           [Unit]
-          Description=Reboot daily at {{ reboot_time }}
+          Description=Evaluate the APT reboot policy daily at {{ reboot_time }}
 
           [Timer]
           OnCalendar=*-*-* {{ reboot_time }}
           Persistent=true
           RandomizedDelaySec=0
-          Unit=daily-reboot.service
+          Unit=apt-reboot-policy.service
 
           [Install]
           WantedBy=timers.target
-      notify:
-        - Systemd daemon-reload
-        - Enable daily reboot timer
+      notify: Systemd daemon-reload
+
+    - name: Apply systemd unit changes before enabling timer
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ensure reboot policy timer is enabled and running
+      ansible.builtin.systemd:
+        name: apt-reboot-policy.timer
+        enabled: true
+        state: started
 
   handlers:
     - name: Systemd daemon-reload
       ansible.builtin.systemd:
         daemon_reload: true
-
-    - name: Enable daily reboot timer
-      ansible.builtin.systemd:
-        name: daily-reboot.timer
-        enabled: true
-        state: started
 
     - name: Restart unattended upgrades (best effort)
       ansible.builtin.systemd:
