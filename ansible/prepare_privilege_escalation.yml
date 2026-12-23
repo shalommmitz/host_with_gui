@@ -1,0 +1,15 @@
+# 1. Select the sudo implementation before running any privileged task.
+- name: Check for classic sudo on sudo-rs systems
+  ansible.builtin.stat:
+    path: /usr/bin/sudo.ws
+  register: sudo_ws
+  become: false
+
+- name: Select sudo executable
+  ansible.builtin.set_fact:
+    ansible_become_exe: "{{ '/usr/bin/sudo.ws' if sudo_ws.stat.exists else 'sudo' }}"
+  become: false
+
+- name: Gather facts after sudo executable selection
+  ansible.builtin.setup:
+  become: false

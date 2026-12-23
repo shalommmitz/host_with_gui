@@ -14,7 +14,7 @@ sudo apt update
 sudo apt install software-properties-common
 sudo apt install -qq -y ansible
 
-ansible-playbook -i "${script_directory}/hosts" \
+ansible-playbook --ask-become-pass -i "${script_directory}/hosts" \
   --extra-vars "nonRootUser=$(id -un)" \
   "${script_directory}/setup_host.yml" \
   | tee "${script_directory}/setup_host.log"

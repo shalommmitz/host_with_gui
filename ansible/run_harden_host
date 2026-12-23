@@ -9,7 +9,7 @@ sudo apt update
 sudo apt install software-properties-common
 sudo apt install -qq -y ansible
 
-ansible-playbook -i "${script_directory}/hosts" \
+ansible-playbook --ask-become-pass -i "${script_directory}/hosts" \
   "${script_directory}/harden_host.yml" \
   | tee "${script_directory}/harden_host.log"
 

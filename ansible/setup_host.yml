@@ -53,12 +53,6 @@
         type: int
         value: "0"
 
-  vars_prompt:
-    - name: ansible_become_password
-      prompt: >-
-        Enter the user password so this playbook can run privileged (root) tasks
-      private: true
-
   pre_tasks:
     - name: Validate nonRootUser was provided
       ansible.builtin.assert:
@@ -68,20 +62,8 @@
         fail_msg: 'Run with --extra-vars "nonRootUser=$USER"'
       become: false
 
-    - name: Check for classic sudo on sudo-rs systems
-      ansible.builtin.stat:
-        path: /usr/bin/sudo.ws
-      register: sudo_ws
-      become: false
-
-    - name: Select sudo executable
-      ansible.builtin.set_fact:
-        ansible_become_exe: "{{ '/usr/bin/sudo.ws' if sudo_ws.stat.exists else 'sudo' }}"
-      become: false
-
-    - name: Gather facts after sudo executable selection
-      ansible.builtin.setup:
-      become: false
+    - name: Prepare privilege escalation
+      ansible.builtin.import_tasks: prepare_privilege_escalation.yml
 
     - name: Read desktop user account
       ansible.builtin.getent:

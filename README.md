@@ -55,8 +55,10 @@ The playbook requires:
 - local console access for recovery from network, display-manager, or firewall
   changes.
 
-The playbook checks for `/usr/bin/sudo.ws` and uses it when present; otherwise,
-it uses `sudo`.
+All active playbooks check for `/usr/bin/sudo.ws` and use it when present;
+otherwise, they use `sudo`. Fact gathering runs without privilege escalation
+after this selection. All launchers use Ansible's private `--ask-become-pass`
+prompt once per playbook invocation.
 
 ### Automatic updates and scheduled reboots
 
@@ -86,11 +88,12 @@ The wrapper updates APT, installs `software-properties-common` and Ansible,
 then runs:
 
 ```bash
-ansible-playbook -i hosts --extra-vars "nonRootUser=$USER" all_tasks.yml \
+ansible-playbook --ask-become-pass -i hosts --extra-vars "nonRootUser=$USER" all_tasks.yml \
   | tee ansible.log
 ```
 
-Each imported playbook prompts privately for the user's privilege-escalation password.
+Ansible prompts privately once per invocation for the sudo password, including
+when the combined playbook imports both host plays.
 The generated `ansible.log` is ignored by Git. Reboot after a successful run so
 the GRUB, firewall, and display-manager configuration is fully active.
 
@@ -117,8 +120,8 @@ first and hardening second.
 With Ansible already installed, the equivalent direct commands are:
 
 ```bash
-ansible-playbook -i hosts --extra-vars "nonRootUser=$USER" setup_host.yml
-ansible-playbook -i hosts harden_host.yml
+ansible-playbook --ask-become-pass -i hosts --extra-vars "nonRootUser=$USER" setup_host.yml
+ansible-playbook --ask-become-pass -i hosts harden_host.yml
 ```
 
 ## Host setup (setup_host.yml)
@@ -285,7 +288,7 @@ that additional repository is not wanted, invoke the playbook directly:
 
 ```bash
 cd ansible
-ansible-playbook -i hosts sched_auto_apt_upgrades.yml \
+ansible-playbook --ask-become-pass -i hosts sched_auto_apt_upgrades.yml \
   --extra-vars 'reboot_policy=when_required' \
   | tee sched_auto_apt_upgrades.log
 ```
@@ -360,6 +363,8 @@ from the deployment environment.
 - `ansible/setup_host.yml`: desktop and general host configuration.
 - `ansible/harden_host.yml`: firewall, Fail2ban, IPv6, CUPS, and privacy configuration.
 - `ansible/grub_parameter.yml`: shared kernel-parameter editing tasks.
+- `ansible/prepare_privilege_escalation.yml`: shared sudo selection and
+  unprivileged fact gathering.
 - `ansible/run_setup_host` and `ansible/run_harden_host`: independent launchers.
 - `ansible/sched_auto_apt_upgrades.yml`: authoritative unattended-update and
   reboot configuration.

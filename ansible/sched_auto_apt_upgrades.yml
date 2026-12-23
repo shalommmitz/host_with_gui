@@ -2,13 +2,8 @@
 - name: Enable unattended updates and configure the post-update reboot policy
   hosts: all
   connection: local
+  gather_facts: false
   become: true
-
-  vars_prompt:
-    - name: ansible_become_password
-      prompt: >-
-        Enter the user password so this playbook can run privileged (root) tasks
-      private: yes
 
   vars:
     # 1. Reboot-policy defaults and source/install locations.
@@ -28,6 +23,9 @@
     email_state_file: /run/auto-apt-upgrades/reboot-email-count
 
   pre_tasks:
+    - name: Prepare privilege escalation
+      ansible.builtin.import_tasks: prepare_privilege_escalation.yml
+
     - name: Validate reboot policy
       ansible.builtin.assert:
         that:

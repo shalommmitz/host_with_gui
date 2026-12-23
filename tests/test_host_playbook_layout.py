@@ -7,6 +7,40 @@ ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 
 
 class HostPlaybookLayoutTests(unittest.TestCase):
+    def test_active_launchers_prompt_once_for_become_password(self):
+        for filename in (
+            "INSTALL", "run_setup_host", "run_harden_host",
+            "run_sched_auto_apt_upgrades",
+        ):
+            with self.subTest(launcher=filename):
+                content = (ANSIBLE / filename).read_text()
+                self.assertEqual(content.count("--ask-become-pass"), 1)
+
+        for filename in (
+            "all_tasks.yml", "setup_host.yml", "harden_host.yml",
+            "sched_auto_apt_upgrades.yml",
+        ):
+            with self.subTest(playbook=filename):
+                content = (ANSIBLE / filename).read_text()
+                self.assertNotIn("vars_prompt:", content)
+
+    def test_active_plays_select_sudo_before_gathering_facts(self):
+        for filename in (
+            "setup_host.yml", "harden_host.yml", "sched_auto_apt_upgrades.yml",
+        ):
+            with self.subTest(playbook=filename):
+                content = (ANSIBLE / filename).read_text()
+                self.assertIn("gather_facts: false", content)
+                pre_tasks = content.split("  pre_tasks:\n", 1)[1]
+                pre_tasks = pre_tasks.split("  tasks:\n", 1)[0]
+                self.assertIn(
+                    "ansible.builtin.import_tasks: prepare_privilege_escalation.yml",
+                    pre_tasks,
+                )
+        common = (ANSIBLE / "prepare_privilege_escalation.yml").read_text()
+        self.assertLess(common.index("ansible_become_exe:"), common.index("ansible.builtin.setup:"))
+        self.assertEqual(common.count("become: false"), 3)
+
     def test_grub_default_with_embedded_quotes_uses_yaml_block_scalar(self):
         content = (ANSIBLE / "grub_parameter.yml").read_text()
         self.assertIn(

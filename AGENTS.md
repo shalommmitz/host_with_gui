@@ -148,6 +148,11 @@ code
   `email_params.yaml` or `send_email.py`.
 - Avoid embedding secrets in playbooks, inventories, wrapper commands, logs, or
   example output. Privilege-escalation passwords must remain private prompts.
+  All active launchers use Ansible's `--ask-become-pass` once per
+  invocation. For direct playbook runs, use the same option. Avoid per-play
+  privilege-escalation password prompts. Use the shared
+  `ansible/prepare_privilege_escalation.yml` tasks before any privileged
+  operation, including fact gathering.
 
 ### Implementation conventions
 

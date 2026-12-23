@@ -58,7 +58,7 @@ sudo apt install software-properties-common
 sudo add-apt-repository --yes --update ppa:ansible/ansible
 sudo apt install -qq -y ansible
 
-ansible-playbook \
+ansible-playbook --ask-become-pass \
   -i "${script_directory}/hosts" \
   --extra-vars "reboot_policy=${reboot_policy}" \
   "${script_directory}/sched_auto_apt_upgrades.yml" \
