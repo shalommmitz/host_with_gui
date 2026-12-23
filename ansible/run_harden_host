@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# 1. Resolve the inventory and playbook relative to this script.
+script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+# 2. Install Ansible and apply the host security policy.
+sudo apt update
+sudo apt install software-properties-common
+sudo apt install -qq -y ansible
+
+ansible-playbook -i "${script_directory}/hosts" \
+  "${script_directory}/harden_host.yml" \
+  | tee "${script_directory}/harden_host.log"
+
+echo "Please reboot"

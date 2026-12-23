@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# 1. Resolve the inventory and playbook relative to this script.
+script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ "$(id -u)" == 0 ]]; then
+  printf '%s\n' 'Run this launcher as the regular desktop user.' >&2
+  exit 1
+fi
+
+# 2. Install Ansible and configure the desktop for the invoking account.
+sudo apt update
+sudo apt install software-properties-common
+sudo apt install -qq -y ansible
+
+ansible-playbook -i "${script_directory}/hosts" \
+  --extra-vars "nonRootUser=$(id -un)" \
+  "${script_directory}/setup_host.yml" \
+  | tee "${script_directory}/setup_host.log"
+
+echo "Please reboot"

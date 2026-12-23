@@ -1,3 +1,33 @@
+# Ansible output and backups
 *.bak
 ansible/ansible.log
+ansible/setup_host.log
+ansible/harden_host.log
 ansible/sched_auto_apt_upgrades.log
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+!*.env_example
+email_params.yaml
+# Legacy local filename retained outside version control.
+example_email_params.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store

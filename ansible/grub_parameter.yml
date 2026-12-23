@@ -1,0 +1,37 @@
+# 1. Read the current default kernel arguments without executing GRUB configuration.
+- name: Read GRUB defaults
+  ansible.builtin.slurp:
+    src: /etc/default/grub
+  register: grub_defaults
+
+- name: Find the default kernel command line
+  ansible.builtin.set_fact:
+    grub_lines: "{{ (grub_defaults.content | b64decode).splitlines() | select('match', '^GRUB_CMDLINE_LINUX_DEFAULT=') | list }}"
+
+- name: Validate the default kernel command line format
+  ansible.builtin.assert:
+    that:
+      - grub_lines | length <= 1
+      - grub_lines | length == 0 or grub_lines[0] is match('^GRUB_CMDLINE_LINUX_DEFAULT="[^"]*"$')
+    fail_msg: >-
+      Expected a single double-quoted GRUB_CMDLINE_LINUX_DEFAULT assignment.
+      Review /etc/default/grub before continuing.
+
+- name: Extract current arguments and parameter pattern
+  ansible.builtin.set_fact:
+    grub_arguments: "{{ (grub_lines | first | default('GRUB_CMDLINE_LINUX_DEFAULT=""'))[28:-1] }}"
+    grub_parameter_pattern: >-
+      (?<!\S){{ grub_parameter.split('=')[0] | regex_escape }}(?:=[^ \t]*)?(?!\S)
+
+# 2. Replace only the managed parameter, retaining the other kernel arguments.
+- name: Set the managed kernel parameter
+  ansible.builtin.lineinfile:
+    path: /etc/default/grub
+    regexp: '^GRUB_CMDLINE_LINUX_DEFAULT='
+    line: >-
+      GRUB_CMDLINE_LINUX_DEFAULT="{{ (grub_arguments | regex_replace(grub_parameter_pattern, grub_parameter))
+      if (grub_arguments is search(grub_parameter_pattern))
+      else ((grub_arguments ~ ' ' ~ grub_parameter) | trim) }}"
+    backup: true
+    validate: '/bin/sh -n %s'
+  notify: Update grub

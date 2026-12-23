@@ -77,14 +77,14 @@ code
 
 - This project provisions a local Ubuntu Server installation as a dedicated
   Xubuntu GUI host and can separately configure unattended APT upgrades plus a
-  scheduled reboot.
+  selectable reboot-or-email policy.
 - The active Ansible playbooks are the source of truth for system behavior:
   `ansible/all_tasks.yml` controls the host configuration and
   `ansible/sched_auto_apt_upgrades.yml` controls updates and reboots.
 - When documentation, wrapper scripts, reference files, or historical files
   disagree with an active playbook, follow the playbook and update the other
   material in the same change.
-- Both playbooks use `connection: local` and privileged tasks. Never run them as
+- All executable playbooks use `connection: local` and privileged tasks. Never run them as
   tests in the development container or on a workstation that is not an
   intended deployment target.
 
@@ -92,21 +92,37 @@ code
 
 - `README.md`: operator-facing prerequisites, risks, automated and manual
   procedures, verification, and recovery expectations.
-- `ansible/all_tasks.yml`: current host playbook. It installs Xubuntu Core and
-  LightDM, changes GRUB/network/firewall settings, configures autologin and XFCE,
-  removes selected user folders, and disables reporting-related services.
+- `ansible/all_tasks.yml`: combined entry point importing setup and hardening in order.
+- `ansible/setup_host.yml`: installs Xubuntu Core and LightDM, configures
+  Bash, autologin, XFCE, console blanking and networking, and removes selected
+  user folders.
+- `ansible/harden_host.yml`: configures iptables, installs and starts Fail2ban,
+  disables IPv6 and CUPS, and disables reporting-related services. It requires
+  no desktop user. Fail2ban is enabled at boot with a systemd automatic restart
+  override and uses the installed jail configuration.
+- `ansible/grub_parameter.yml`: shared GRUB parameter tasks preserving other
+  arguments in a double-quoted default kernel command line.
+- `ansible/run_setup_host` and `ansible/run_harden_host`: independent
+  launchers installing Ansible and logging to separate ignored files.
 - `ansible/sched_auto_apt_upgrades.yml`: current update playbook. It supports
-  Ubuntu 20.04 through 24.04.x and enables a persistent daily reboot timer.
+  Ubuntu 20.04 through 24.04.x and enables a persistent daily policy timer.
 - `ansible/INSTALL` and `ansible/run_sched_auto_apt_upgrades`: local convenience
   wrappers. Keep their documented commands and repository behavior aligned with
   the corresponding playbooks.
+- `send_email.py`: reboot-required email sender installed only for the email
+  policy. It limits successful notifications using a counter under `/run`.
+- `email_params.yaml_example`: tracked placeholder configuration. The real,
+  ignored `email_params.yaml` is required at the repository root for the email
+  policy and is installed under `/etc/auto-apt-upgrades/` with mode `0600`.
+- `tests/`: standard-library regression tests for the email sender and its
+  per-boot notification limit.
 - `ansible/hosts`: localhost inventory.
 - `ansible/old_all_tasks.yml`: historical reference only. Do not copy behavior
   from it into current documentation or new implementation unless explicitly
   restoring a feature.
 - `ansible/rules.v4`, `ansible/rules.v6`, and `ansible/rules.allow_all`:
   manual/reference firewall copies. The current deployed content is embedded in
-  `all_tasks.yml`, which remains authoritative.
+  `harden_host.yml`, which remains authoritative.
 - `utils/`: standalone administration notes and scripts. The playbooks do not
   invoke them.
 
@@ -121,9 +137,15 @@ code
 - Call out that autologin and disabled screen locking weaken physical security.
 - Never hide the fact that the main playbook recursively removes `Public`,
   `Music`, `Documents`, `Videos`, and `Templates` from the selected user's home.
-- The update playbook creates a reboot timer unconditionally and enables it when
-  the timer unit changes. Its default is 03:00 with `Persistent=true`;
-  `reboot_only_if_required` defaults to `false`.
+- The update playbook always creates and enables `apt-reboot-policy.timer`. Its
+  default policy is an unconditional daily reboot at 03:00 with
+  `Persistent=true`; the wrapper prompts for `daily`, `when_required`, or
+  `email_when_required`.
+- The email policy never reboots automatically. It sends at most one message per
+  daily timer run and at most seven successful messages per boot while
+  `/var/run/reboot-required` exists. Its counter is ephemeral under `/run`.
+- Abort before mutating tasks when the email policy lacks a valid source
+  `email_params.yaml` or `send_email.py`.
 - Avoid embedding secrets in playbooks, inventories, wrapper commands, logs, or
   example output. Privilege-escalation passwords must remain private prompts.
 
@@ -136,6 +158,9 @@ code
   directories through the password database rather than assuming `/home/USER`.
 - Keep the main playbook locally executable and avoid adding collection
   dependencies when a built-in module or installed command is sufficient.
+- Keep the email sender on the Python standard library. Ansible parses the
+  operator's source YAML and installs normalized JSON, which is valid YAML 1.2,
+  so the deployed sender does not require a YAML library.
 - Keep firewall policy in one authoritative location. If the reference rule
   files remain, update and compare them whenever the inline rules change.
 - Update both `README.md` and this project-context section for changes to
@@ -144,15 +169,16 @@ code
 
 ### Validation
 
-- Do not execute either playbook against the development container. Use syntax
+- Do not execute any playbook against the development container. Use syntax
   and static checks locally; reserve behavioral validation for a disposable VM
   with console access on each supported Ubuntu release.
 - When Ansible is available, run:
   `ansible-playbook --syntax-check -i ansible/hosts --extra-vars "nonRootUser=test ansible_become_password=test" ansible/all_tasks.yml`
   and
   `ansible-playbook --syntax-check -i ansible/hosts --extra-vars "ansible_become_password=test" ansible/sched_auto_apt_upgrades.yml`.
-- Run `bash -n ansible/INSTALL ansible/run_sched_auto_apt_upgrades` after wrapper
-  changes and `git diff --check` before handoff.
+- Syntax-check each launcher with `bash -n` after wrapper
+  changes, `python3 -m unittest discover -s tests -v` after email-policy changes,
+  and `git diff --check` before handoff.
 - For behavior changes, test convergence with two playbook runs and verify the
   effective post-reboot firewall, networking, display manager, desktop, APT
   timers, and reboot timer state.

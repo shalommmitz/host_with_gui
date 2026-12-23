@@ -1,0 +1,208 @@
+- name: Harden Ubuntu host
+  hosts: all
+  connection: local
+  gather_facts: false
+  become: true
+
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+
+  vars_prompt:
+    - name: ansible_become_password
+      prompt: >-
+        Enter the user password so this playbook can run privileged (root) tasks
+      private: true
+
+  pre_tasks:
+    - name: Check for classic sudo on sudo-rs systems
+      ansible.builtin.stat:
+        path: /usr/bin/sudo.ws
+      register: sudo_ws
+      become: false
+
+    - name: Select sudo executable
+      ansible.builtin.set_fact:
+        ansible_become_exe: "{{ '/usr/bin/sudo.ws' if sudo_ws.stat.exists else 'sudo' }}"
+      become: false
+
+    - name: Gather facts after sudo executable selection
+      ansible.builtin.setup:
+      become: false
+
+  handlers:
+    - name: Update grub
+      ansible.builtin.command:
+        cmd: update-grub
+
+    - name: Restart Fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban.service
+        daemon_reload: true
+        state: restarted
+
+  tasks:
+    - name: Configure GRUB parameter ipv6.disable=1
+      ansible.builtin.include_tasks: grub_parameter.yml
+      vars:
+        grub_parameter: ipv6.disable=1
+
+    - name: Remove ufw
+      ansible.builtin.apt:
+        name: ufw
+        state: absent
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Preseed iptables-persistent IPv4 autosave prompt
+      ansible.builtin.debconf:
+        name: iptables-persistent
+        question: iptables-persistent/autosave_v4
+        value: "false"
+        vtype: boolean
+
+    - name: Preseed iptables-persistent IPv6 autosave prompt
+      ansible.builtin.debconf:
+        name: iptables-persistent
+        question: iptables-persistent/autosave_v6
+        value: "false"
+        vtype: boolean
+
+    - name: Install iptables-persistent
+      ansible.builtin.apt:
+        name: iptables-persistent
+        state: present
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Ensure iptables directory exists
+      ansible.builtin.file:
+        path: /etc/iptables
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create iptables rule file for IPv4
+      ansible.builtin.copy:
+        dest: /etc/iptables/rules.v4
+        mode: "0600"
+        owner: root
+        group: root
+        content: |
+          *filter
+          :INPUT ACCEPT [0:0]
+          :FORWARD ACCEPT [0:0]
+          :OUTPUT ACCEPT [0:0]
+          -A INPUT -i lo -j ACCEPT
+          -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          # Uncomment the below line to allow incoming ssh on port 7777
+          #-A INPUT -m state --state NEW -m tcp -p TCP --dport 7777 -j ACCEPT
+          # Uncomment the below line to allow incoming multicast packets
+          #-A INPUT -m pkttype --pkt-type multicast -j ACCEPT
+          -A INPUT -j REJECT --reject-with icmp-port-unreachable
+          -A FORWARD -j REJECT --reject-with icmp-port-unreachable
+          COMMIT
+
+    - name: Create iptables rule file for IPv6
+      ansible.builtin.copy:
+        dest: /etc/iptables/rules.v6
+        mode: "0600"
+        owner: root
+        group: root
+        content: |
+          *filter
+          :INPUT ACCEPT [0:0]
+          :FORWARD ACCEPT [0:0]
+          :OUTPUT ACCEPT [0:0]
+          -A INPUT -j REJECT
+          -A OUTPUT -j REJECT
+          -A FORWARD -j REJECT
+          COMMIT
+
+    - name: Create iptables rule file for debug
+      ansible.builtin.copy:
+        dest: /etc/iptables/rules.allow_all
+        mode: "0600"
+        owner: root
+        group: root
+        content: |
+          *filter
+          :INPUT ACCEPT [0:0]
+          :FORWARD ACCEPT [0:0]
+          :OUTPUT ACCEPT [0:0]
+          COMMIT
+
+    - name: Refresh service facts after package changes
+      ansible.builtin.service_facts:
+
+    - name: Disable CUPS if installed
+      ansible.builtin.systemd:
+        name: cups.service
+        enabled: false
+        state: stopped
+      when: "'cups.service' in ansible_facts.services"
+
+    - name: Disable and mask apport.service if installed
+      ansible.builtin.systemd:
+        name: apport.service
+        enabled: false
+        state: stopped
+        masked: true
+      when: "'apport.service' in ansible_facts.services"
+
+    - name: Remove ubuntu-report and popularity-contest packages
+      ansible.builtin.apt:
+        name:
+          - ubuntu-report
+          - popularity-contest
+        state: absent
+        purge: true
+        autoremove: true
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Ensure apport is not configured to start
+      ansible.builtin.lineinfile:
+        path: /etc/default/apport
+        regexp: '^enabled='
+        line: 'enabled=0'
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install Fail2ban
+      ansible.builtin.apt:
+        name: fail2ban
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+
+    - name: Ensure Fail2ban systemd override directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/fail2ban.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Configure Fail2ban automatic restart
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/fail2ban.service.d/90-restart.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Restart=always
+          RestartSec=5s
+      notify: Restart Fail2ban
+
+    - name: Enable and start Fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban.service
+        daemon_reload: true
+        enabled: true
+        state: started
